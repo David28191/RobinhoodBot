@@ -6,7 +6,7 @@
     "lookback": 120,
     "entry_z": 2.0,
     "exit_z": 0.5,
-    "stop_z": 3.5,
+    "stop_z": 2.5,
     "max_days": 90,
     "capital_per_leg": 15,
     "cost_bps": 5,
