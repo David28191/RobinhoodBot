@@ -16,6 +16,7 @@
   "profit_target": 0.20,
   "trim_rsi": 98,
   "timeout_days": 40,
+  "timeout_min_gain": 0.0,
   "stop_pct": -0.25,
   "reentry_cooldown_days": 7,
 
@@ -31,6 +32,7 @@
     "profit_target": "TRIM the tranche once it's up this much vs AVERAGE cost (e.g. 0.20 = +20%). The main exit — let winners actually run instead of scalping the first bounce.",
     "trim_rsi": "also TRIM on a genuine overbought RIP (RSI(rsi_len) above this, e.g. 90). Deliberately high so a normal wiggle doesn't trip it.",
     "timeout_days": "soft guardrail: exit a tranche that hasn't hit target after this many days (dead money).",
+    "timeout_min_gain": "only time out if the gain vs AVERAGE cost is at least this (0.0 = never time out at a loss; -1 = old rule). Losers wait for a recovery, the target, or stop_pct.",
     "stop_pct": "catastrophe stop: exit if a tranche is down more than this vs average cost (e.g. -0.25 = -25%).",
     "reentry_cooldown_days": "after ANY exit on a name, don't re-buy it for this many days (anti-whipsaw so a stop can't flip straight back in).",
     "max_names": "max simultaneous opportunistic tank positions (concentration cap).",

@@ -3,6 +3,14 @@
 Notable changes to the autonomous trading bot. Newest first.
 (Account: Agentic cash `••••596618249`, ~$120, +$10/week deposits.)
 
+## 2026-12-23 - TANK: the 40-day time limit no longer sells at a loss
+### Changed
+- New `timeout_min_gain` (0.0): after `timeout_days`, sell only if the gain vs average cost is >= 0. Losers wait
+  for a recovery, `profit_target` or `stop_pct`. Set to -1 for the old behaviour.
+- Why: 52% of 242 simulated timeouts were losses (avg -7.6%), and those names then beat SPY (+5.6% vs +2.2% over 40d).
+- 150 staggered 12-month windows, cash-tight: median +46.7% -> +43.4%, worst -26.0% -> -15.2%, 2022 -44.5% -> -29.8%.
+  Funded: median +28.3% -> +30.4%. Trade-off: losers tie up cash, so worse since 2026-10-01 when cash is tight.
+
 ## 2026-12-23 - POSITION GUARD: held shares can no longer fall off the books
 ### Added
 - `position_guard.py`, called by `cloud_decide.py` before any decision. Held shares missing from the ledger are

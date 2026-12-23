@@ -94,7 +94,8 @@ def decide(cfg, close, state, budget, today, spot=None):
             if gain >= cfg["profit_target"]:       why = f"+{gain*100:.0f}% target"
             elif m["rsi2"] > cfg["trim_rsi"]:       why = f"RSI2={m['rsi2']:.0f} rip"
             elif gain <= cfg["stop_pct"]:           why = f"{gain*100:.0f}% stop"
-            elif held_days >= cfg["timeout_days"]:  why = f"{held_days}d timeout"
+            elif held_days >= cfg["timeout_days"] and gain >= float(cfg.get("timeout_min_gain", -1)):
+                why = f"{held_days}d timeout"       # timeout_min_gain: 0.0 = never time out at a loss
             if why:
                 orders.append({"source": "tank", "side": "SELL", "symbol": sym,
                                "shares": round(sh_, SHARE_DP),
