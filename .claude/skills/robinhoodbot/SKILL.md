@@ -46,7 +46,7 @@ _Sizing tracks the REAL account value each run (allocation.py off `get_portfolio
   the core is never trimmed. Trim qty is capped to REAL shares in `cloud_decide`.
 - **Melt-ice-cube backstop**: if nothing tanks for `backstop_days` (15), deploy `backstop_dollars` into the
   core so cash never rots (buy the melt-up).
-- Long-only, dollar-sized, fractional, `max_names` (4) concentration cap. Ledger
+- Long-only, dollar-sized, fractional, `max_names` (10) concentration cap. Ledger
   `{positions:{sym:{shares,entry_px,units,...}}, last_buy_date}`, reconciled vs real shares each run.
 
 **2. Pairs** (`pairs.json`, logic in `live.py` / `pairbot.py`):

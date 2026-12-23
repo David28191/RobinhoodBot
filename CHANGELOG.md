@@ -3,6 +3,19 @@
 Notable changes to the autonomous trading bot. Newest first.
 (Account: Agentic cash `••••596618249`, ~$120, +$10/week deposits.)
 
+## 2026-12-23 - TANK: stop booking buys that never placed; max_names 6 -> 10
+### Fixed
+- **Phantom positions.** `cash_guard` dropped unaffordable tank buys, but the ledger still booked them.
+  The self-heal only caught ~zero real shares, so any leftover dust kept the phantom (and its slot) alive.
+  `undo_dropped_tank` now reverts the row; `reconcile_tank` shrinks rows to real shares and drops <$1 dust.
+### Changed
+- `tank.json` `max_names` 6 -> 10 (owner request).
+### Added
+- `backtest_tank.py` - replays the real decide/cash_guard/ledger code. 40 staggered 6-month windows,
+  2022-2026, cash-tight: median +15.0% (old code, 6) -> +19.2% (fixed, 10). Trade-off: 10 slots lost MORE in
+  2022 (-44.5% vs -40.3%) and since 2026-10-01 (-5.8% vs -2.9%).
+- Gotcha: `adjustment_type=all` returns corrupt AVGO bars for 2022; use `split` for AVGO.
+
 ## 2026-09-07 - DAMIAN: research-only market-wide stock scanner (new, separate from the trader)
 ### Added - Damian sleeve-less research agent
 - New `damian.py` (pure stdlib, no pip) + `damian.json` + `docs/damian_routine.md`.

@@ -314,6 +314,44 @@ def cash_guard(orders, cash):
     return kept, dropped, remaining
 
 
+def reconcile_tank(positions, shares, min_dollars=1.0):
+    """Shrink tank ledger rows to the shares the account REALLY holds (Robinhood =
+    source of truth) and drop rows with no meaningful holding left. The old check
+    only caught ~zero shares, so leftover dust kept a phantom position (and its
+    max_names slot) alive. Mutates `positions`; returns notes."""
+    notes = []
+    for sym in list(positions):
+        p = positions[sym]
+        real = float(shares.get(sym) or 0.0)
+        led = float(p.get("shares") or 0.0)
+        px = float(p.get("entry_px") or 0.0)
+        if real <= 1e-6 or (px > 0 and real * px < min_dollars):
+            positions.pop(sym)
+            notes.append(f"tank {sym}: ledger held but account has none/dust -> reset")
+        elif led > real * 1.02:
+            k = real / led
+            p["shares"] = real
+            p["basis"] = round(float(p.get("basis") or 0.0) * k, 2)
+            p["units"] = max(1, round(int(p.get("units", 1)) * k))
+            notes.append(f"tank {sym}: ledger {led:.6f} sh > account {real:.6f} -> corrected")
+    return notes
+
+
+def undo_dropped_tank(led, before, dropped):
+    """A tank BUY that was dropped never reached the broker, so put that symbol's
+    ledger row back the way it was before tank.decide() booked it."""
+    syms = {o["symbol"] for o in dropped
+            if o.get("source") == "tank" and o.get("side") == "buy"
+            and not str(o.get("dropped_reason", "")).startswith("dedup")}
+    for sym in syms:
+        old = before.get("positions", {}).get(sym)
+        if old is None:
+            led["positions"].pop(sym, None)
+        else:
+            led["positions"][sym] = old
+    return syms
+
+
 def main():
     with open(PRICES_FILE) as f:
         prices_json = json.load(f)
@@ -372,12 +410,9 @@ def main():
     # TANK reconciliation (Robinhood = source of truth): drop a tank position the account no longer
     # actually holds so a stale ledger can't phantom-trim or wedge. A buy dropped by cash_guard also
     # self-heals here next run (no real shares -> position reset).
-    tank_recon = []
     _tank_pos = state.setdefault("tank", {"positions": {}, "last_buy_date": None}).setdefault("positions", {})
-    for _sym in list(_tank_pos.keys()):
-        if float(_shares.get(_sym) or 0.0) <= 1e-6:
-            _tank_pos.pop(_sym, None)
-            tank_recon.append(f"tank {_sym}: ledger held but account has none -> reset")
+    tank_recon = reconcile_tank(_tank_pos, _shares)
+    tank_before = json.loads(json.dumps(state["tank"]))
     tank_orders, tank_notes, tank_led = tank.decide(cfg_tank, close, state, al["tank_budget"], today, spot=spot_quotes)
     tank_notes = tank_recon + tank_notes
 
@@ -416,7 +451,10 @@ def main():
     # routine can persist an accurate ledger AFTER it confirms the places.
     import copy
     new_state = copy.deepcopy(state)
-    new_state["tank"] = tank_led            # tank.decide already produced the post-trade ledger
+    undone = undo_dropped_tank(tank_led, tank_before, dropped)   # never book a buy that wasn't placed
+    if undone and not any(o.get("source") == "tank" and o.get("side") == "buy" for o in broker):
+        tank_led["last_buy_date"] = tank_before.get("last_buy_date")
+    new_state["tank"] = tank_led
     pos = new_state.setdefault("pairs_positions", {})
     for o in pair_orders:
         if o["pair"] in dropped_pairs:
