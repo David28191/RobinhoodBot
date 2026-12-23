@@ -143,6 +143,18 @@ def decide_pairs(cfg, close, state, today, al):
             notes.append(f"{pair['name']}: no data — skipped")
             continue
         prev = positions.get(pair["name"])
+        if prev and prev.get("waiting"):          # first leg sold; money is reserved for the other leg
+            fresh = live.decide(pair, z, None, today)      # a real signal beats the plan
+            d = fresh["direction"] if fresh else prev["direction"]
+            tkr = pair["a"] if d == 1 else pair["b"]
+            usd = float(pair["capital_per_leg"]) if fresh else float(prev["dollars"])
+            notes.append(f"{pair['name']}: z={z:+.2f} -> OPEN {tkr} ${usd:.2f} (other leg after selling the first)")
+            orders.append({"pair": pair["name"], "action": "OPEN", "direction": d, "z": round(z, 2), "steps": 0,
+                           "runner": not fresh, "reason": "move into the other leg",
+                           "legs": [{"ticker": tkr, "side": "BUY", "dollars": usd}]})
+            continue                              # slot and budget were already counted via `positions`
+        if prev and prev.get("runner") and (-z if prev["direction"] == 1 else z) >= pair["entry_z"]:
+            prev["runner"] = False                # now genuinely cheap -> back to normal rules
         order = live.decide(pair, z, prev, today)
         if order is None:
             notes.append(f"{pair['name']}: z={z:+.2f} no action")
@@ -168,9 +180,10 @@ def decide_pairs(cfg, close, state, today, al):
             freed = (int(prev.get("steps", 0)) - int(order["steps"])) * float(pair.get("step_dollars", 0))
             deployed -= max(0.0, freed)
         elif act == "CLOSE":
-            deployed -= _pair_deployed(pair, prev or {})
-            if open_slots is not None:
-                open_slots += 1
+            if not order.get("next_leg"):         # moving to the other leg keeps its slot and budget
+                deployed -= _pair_deployed(pair, prev or {})
+                if open_slots is not None:
+                    open_slots += 1
         elif act == "SWAP":
             deployed += float(pair["capital_per_leg"]) - _pair_deployed(pair, prev or {})
     return orders, notes
@@ -257,7 +270,7 @@ def pair_shares(symbol, pair_name, state):
     q -= float(((state.get("tank") or {}).get("positions") or {}).get(symbol, {}).get("shares") or 0.0)
     cfg = {p["name"]: p for p in pairbot.load_config()["pairs"]}
     held = {nm: _pair_deployed(cfg[nm], pos) for nm, pos in (state.get("pairs_positions") or {}).items()
-            if nm in cfg and symbol == (cfg[nm]["a"] if pos.get("direction") == 1 else cfg[nm]["b"])}
+            if nm in cfg and not pos.get("waiting") and symbol == (cfg[nm]["a"] if pos.get("direction") == 1 else cfg[nm]["b"])}
     if pair_name in held and len(held) > 1:
         q *= held[pair_name] / sum(held.values())
     return max(0.0, q)
@@ -447,6 +460,11 @@ def main():
             if not _cf:
                 continue
             _held = _cf["a"] if _p.get("direction") == +1 else _cf["b"]
+            if _p.get("waiting"):                 # nothing held yet by design; give up after 10 days
+                if (today - dt.date.fromisoformat(_p["last_action_date"])).days >= 10:
+                    state["pairs_positions"].pop(_nm, None)
+                    recon_notes.append(f"{_nm}: could not fund {_held} for 10 days -> flat")
+                continue
             if float(_shares.get(_held) or 0.0) <= 1e-6 and not is_pending(_p.get("last_action_date"), today):
                 state["pairs_positions"].pop(_nm, None)
                 recon_notes.append(f"{_nm}: ledger held {_held} but account has none -> reset to flat")
@@ -471,7 +489,11 @@ def main():
         swing_orders, swing_price, swing_notes = [], None, ["intraday run — swing skipped (twice-daily run handles swing)"]
 
     broker = to_broker_orders(pair_orders, tank_orders, swing_orders, cfg_swing["symbol"], state, account)
-    broker, dropped, cash_left = cash_guard(broker, min(float(state.get("cash", 0)), max_run_spend))
+    # Money from a pair sale is spoken for: daytime tank runs must not spend it first. (On full runs the
+    # pair buy is ahead of tank in the list, so it is funded first anyway.)
+    reserved = sum(float(p.get("dollars") or 0) for p in state.get("pairs_positions", {}).values()
+                   if p.get("waiting")) if intraday else 0.0
+    broker, dropped, cash_left = cash_guard(broker, min(max(0.0, float(state.get("cash", 0)) - reserved), max_run_spend))
 
     # Dedup: if state didn't persist between the AM and PM runs, both runs can fire
     # a first-unit BUY for the same symbol (they each see held_u=0). Keep the first
@@ -513,6 +535,8 @@ def main():
             pos[o["pair"]] = {"direction": o["direction"], "entry_date": today.isoformat(),
                               "entry_z": o["z"], "steps": int(o.get("steps", 0)),
                               "last_action_date": today.isoformat()}
+            if o.get("runner"):
+                pos[o["pair"]]["runner"] = True
         elif act in ("ADD", "TRIM"):
             p = pos.get(o["pair"], {})
             p["steps"] = int(o.get("steps", p.get("steps", 0)))
@@ -520,6 +544,14 @@ def main():
             pos[o["pair"]] = p
         elif act == "CLOSE":
             pos.pop(o["pair"], None)
+            sold = next((b for b in broker if b.get("pair") == o["pair"] and b["side"] == "sell"), None)
+            if o.get("next_leg") and sold:
+                cap = float(next(p["capital_per_leg"] for p in cfg_pairs["pairs"] if p["name"] == o["pair"]))
+                got = float(sold["quantity"]) * float(close[sold["symbol"]].dropna().iloc[-1])
+                if got * 0.98 >= 1:
+                    pos[o["pair"]] = {"direction": o["next_leg"], "waiting": True, "dollars": round(min(cap, got * 0.98), 2),
+                                      "steps": 0, "entry_z": o["z"], "entry_date": today.isoformat(),
+                                      "last_action_date": today.isoformat()}
     sw = new_state.setdefault("swing", {})
     swing_dropped = any(o.get("source") == "swing" for o in dropped)
     for o in swing_orders:

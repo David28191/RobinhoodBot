@@ -84,7 +84,7 @@ def restore(state, prices, cfg_tank, cfg_pairs, swing_symbol, today, snap=None, 
     if not tk.get("cooldowns"): tk["cooldowns"] = dict(st.get("cooldowns") or {})
 
     # --- 2. adopt held shares that no record explains ---
-    claimed = {_leg(pairs[nm], p) for nm, p in pos.items() if nm in pairs}
+    claimed = {_leg(pairs[nm], p) for nm, p in pos.items() if nm in pairs and not p.get("waiting")}
     core = set(cfg_tank["core"]) | {swing_symbol}
     unit = float(cfg_tank["unit_dollars"])
     max_u = max(u for _, u in cfg_tank["dd_ladder"]) + 1

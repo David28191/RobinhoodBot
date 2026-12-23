@@ -131,8 +131,11 @@ def decide(pair, z, position, today):
         # REVERT EXIT: the gap we bought has closed (depth <= revert_exit_z) -> sell the whole book
         # and wait for the next signal. null = old behaviour (hold until the opposite extreme).
         revert = pair.get("revert_exit_z")
-        if revert is not None and depth <= float(revert):
+        # `runner` = the other leg, bought after such an exit: it is held until the next real signal,
+        # otherwise the pair would flip on every wiggle around the mid-point.
+        if revert is not None and depth <= float(revert) and not position.get("runner"):
             return {"pair": name, "action": "CLOSE", "direction": held,
+                    "next_leg": -held if pair.get("after_gap_closes") == "other_leg" else None,
                     "z": round(z, 2), "steps": 0, "reason": f"gap closed z={z:+.2f} -> sell",
                     "legs": [{"ticker": held_tkr, "side": "SELL", "sell_full": True}]}
 

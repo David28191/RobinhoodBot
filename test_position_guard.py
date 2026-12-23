@@ -80,6 +80,17 @@ assert not cd.to_broker_orders([live.decide(P["NVDA/TSM"], .1, hold(1), day)], [
 # end to end through the brain: V/MA gap closes (z<0 while holding MA)
 led = {**flat, "pairs_positions": {"V/MA": hold(-1)}}
 _, p, o, c = run(led, {**q, "MA": .1}, dip={"V": 101.3}); assert ("MA", "sell") in [(x["symbol"], x["side"]) for x in o["intended_orders"]], o["notes"]
-assert "V/MA" not in c["pairs_positions"]
-_, _, o, c2 = run(c, {**q, "MA": .1}, dip={"V": 101.3}); assert not [x for x in o["intended_orders"] if x["symbol"] == "MA"] and "V/MA" not in c2["pairs_positions"]
-print("ok  full run sells it once; queued sell is not repeated or re-adopted")
+w = c["pairs_positions"]["V/MA"]; assert w["waiting"] and w["direction"] == 1 and 9 < w["dollars"] < 10.1, w
+_, _, o, _ = run(c, {**q, "MA": .1}, intraday=True, cash=12, spot={"MU": 85}); assert not o["intended_orders"]
+print("ok  sells MA, reserves the money, and tank cannot spend it")
+_, _, o, c2 = run(c, {**q, "MA": .1}, cash=2, dip={"V": 101.3}); assert not o["intended_orders"] and c2["pairs_positions"]["V/MA"]["waiting"]
+print("ok  sale not settled yet: keeps waiting, no repeat sale")
+_, _, o, c3 = run(c, q, cash=12, dip={"V": 101.3}); r = c3["pairs_positions"]["V/MA"]
+assert [(x["symbol"], x["side"]) for x in o["intended_orders"]][:1] == [("V", "buy")] and r["runner"] and r["direction"] == 1, o["notes"]
+_, _, o, c4 = run(c3, q, cash=12, dip={"V": 101.3}); assert not [x for x in o["intended_orders"] if x["symbol"] in ("V", "MA")]
+print("ok  settled: buys V once and holds it")
+_, _, o, c5 = run(back(c, 11), q, cash=2, dip={"V": 101.3}); assert "V/MA" not in c5["pairs_positions"]; print("ok  gives up after 10 days unfunded")
+r = {**hold(1), "runner": True}
+assert live.decide(P["V/MA"], .5, r, day) is None and live.decide(P["V/MA"], -.5, r, day) is None and live.decide(P["V/MA"], 2.1, r, day)["action"] == "SWAP"
+print("ok  other leg rides past the mid-point until the next real signal")
+assert live.decide({**P["V/MA"], "after_gap_closes": "cash"}, -.1, hold(-1), day)["next_leg"] is None; print("ok  switch back to cash works")

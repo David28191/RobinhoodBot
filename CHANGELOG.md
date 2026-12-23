@@ -3,6 +3,15 @@
 Notable changes to the autonomous trading bot. Newest first.
 (Account: Agentic cash `••••596618249`, ~$120, +$10/week deposits.)
 
+## 2026-12-23 - PAIRS: after a gap-close sale, buy the other leg (owner request)
+### Added
+- `after_gap_closes` in `pairs.json`: `other_leg` or `cash`. The sale's money (up to `capital_per_leg`) is reserved,
+  survives T+1 settlement, and buys the other stock on a later full run (gives up after 10 days). That leg is held as a
+  `runner` until the next |z| >= entry_z signal. Daytime tank runs cannot spend the reserved cash.
+- Why: keeps the pair invested in its industry, so a sale at a loss is a switch, not an exit.
+- 2014-2026 on the finished code: total P&L $202 vs $156 selling to cash, about the same yearly return on invested money
+  (20.8% vs 20.6%), $78 vs $61 tied up. Weaker recently: 2023-2026 $61 vs $81.
+
 ## 2026-12-23 - PAIRS: sell when the gap closes
 ### Changed
 - New `revert_exit_z` (0.0) in `pairs.json`: a long_only pair sells its whole book once the held leg is no longer cheap,
