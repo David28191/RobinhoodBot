@@ -13,13 +13,15 @@ FULL = {"pairs_positions": {"C/GS": {"direction": -1, "entry_date": "2026-10-13"
         "tank": {"positions": {"CRWD": row(.07, T)}, "last_buy_date": T, "cooldowns": {"META": T}}}
 
 
-def run(ledger, shares, d=None, intraday=False, cash=0.5):
+def run(ledger, shares, d=None, intraday=False, cash=0.5, dip=None, spot=None):
     d = d or tempfile.mkdtemp()
     for f in os.listdir(HERE):
         if f.endswith((".py", ".json")): shutil.copy(os.path.join(HERE, f), d)
     os.makedirs(d + "/data", exist_ok=True)
     days = [x.date().isoformat() for x in pd.bdate_range(end=dt.date.today(), periods=300)]
     px = {s: [{"date": a, "close": 100 + (i % 2) * .5 + (i % 7) * .1} for i, a in enumerate(days)] for s in set(WATCH + PAIRS)}
+    for s, v in (dip or {}).items(): px[s][-1]["close"] = v
+    if spot: json.dump(spot, open(d + "/data/spot.json", "w"))
     json.dump(px, open(d + "/data/mcp_prices.json", "w"))
     json.dump({**copy.deepcopy(ledger), "cash": cash, "account_value": 90, "account_number": "TEST", "shares": shares}, open(d + "/data/live_state.json", "w"))
     p = subprocess.run([sys.executable, "cloud_decide.py"], cwd=d, capture_output=True, text=True, env={**os.environ, "CC_INTRADAY": "1" if intraday else "0"})
@@ -44,3 +46,20 @@ e["records"]["tank"]["positions"]["NVDA"] = row(.05); open(j, "w").write(json.du
 held = copy.deepcopy(s2); held["pairs_positions"]["NVDA/TSM"] = {**FULL["pairs_positions"]["C/GS"], "direction": 1}
 _, _, _, s7 = run(held, {**SHARES, "NVDA": .1}, d); assert "NVDA" not in s7["tank"]["positions"]; print("ok  unfilled buy not restored from the pair's shares")
 _, p, o, _ = run(FULL, {}, d); assert p.returncode and o is None and "ABORT" in p.stderr; print("ok  empty positions fetch aborts, no orders file")
+
+# --- queued orders (market closed): nothing fills between runs, so nothing may be ordered twice
+back = lambda st, n: json.loads(json.dumps(st).replace(T, (dt.date.today() - dt.timedelta(days=n)).isoformat()))
+buys = lambda o: sorted(x["symbol"] for x in o["intended_orders"] if x["side"] == "buy")
+flat = {"pairs_positions": {}, "swing": FULL["swing"], "tank": {"positions": {}, "last_buy_date": T}}
+q = {"QQQ": .3}
+d, p, o, a = run(flat, q, cash=60, dip={"MU": 85}); assert "MU" in buys(o), p.stderr
+for n in (0, 1, 4):
+    _, _, o, _ = run(back(a, n), q, cash=60, dip={"MU": 85}); assert "MU" not in buys(o), n
+print("ok  queued buy not repeated same day, next day or after a 4-day weekend")
+_, _, o, _ = run(back(a, 6), q, cash=60, dip={"MU": 85}); assert "MU" in buys(o); print("ok  buy that never filled is cleared and allowed again after 5 days")
+held = {**flat, "tank": {"positions": {"CRWD": row(.07)}, "last_buy_date": T}}
+_, _, o, b = run(held, {**q, "CRWD": .07}, dip={"CRWD": 130}); assert [x for x in o["intended_orders"] if x["side"] == "sell"]
+_, _, o, b2 = run(b, {**q, "CRWD": .07}, dip={"CRWD": 130}); assert not o["intended_orders"] and "CRWD" not in b2["tank"]["positions"]
+print("ok  queued sell is neither repeated nor re-adopted")
+_, _, o, _ = run(flat, q, cash=60, intraday=True); assert not buys(o)
+_, _, o, _ = run(flat, q, cash=60, intraday=True, spot={"MU": 85}); assert buys(o) == ["MU"]; print("ok  same-day dip in spot.json triggers a buy")

@@ -11,6 +11,7 @@ restore() runs before any decision and, for shares the account HOLDS but the led
 It only adds rows for shares that exist. Removing stale rows stays with reconcile_tank().
 Pure stdlib; mutates `state`, returns notes.
 """
+import datetime as dt
 import json
 import os
 
@@ -62,6 +63,11 @@ def restore(state, prices, cfg_tank, cfg_pairs, swing_symbol, today, snap=None, 
     st = snap.get("tank") or {}
     blank = not rows                       # blank ledger = a real wipe, not one odd row
 
+    # sells placed in the last few days may still be queued: those shares are on their way out
+    leaving = {s for s, d in (tk.get("recent_sells") or st.get("recent_sells") or {}).items()
+               if 0 <= (today - dt.date.fromisoformat(d)).days < 5}
+    if not tk.get("recent_sells"): tk["recent_sells"] = dict(st.get("recent_sells") or {})
+
     # --- 1. put back what the last snapshot knew about ---
     for nm, p in (snap.get("pairs_positions") or {}).items():
         if nm in pairs and nm not in pos and shares.get(_leg(pairs[nm], p), 0) > 1e-6:
@@ -84,7 +90,7 @@ def restore(state, prices, cfg_tank, cfg_pairs, swing_symbol, today, snap=None, 
     max_u = max(u for _, u in cfg_tank["dd_ladder"]) + 1
     units = lambda basis: max(1, min(max_u, round(basis / unit)))
     for s in cfg_tank["watch"]:
-        if s in core or s in claimed or worth(s) < MIN_DOLLARS: continue
+        if s in core or s in claimed or s in leaving or worth(s) < MIN_DOLLARS: continue
         px, r = float(cost.get(s) or prices[s]), rows.get(s)
         if r is None:
             basis = round(shares[s] * px, 2)
@@ -98,7 +104,7 @@ def restore(state, prices, cfg_tank, cfg_pairs, swing_symbol, today, snap=None, 
                 r["shares"], r["units"] = shares[s], units(r["basis"])
                 notes.append(f"GUARD: tank {s} record raised to the {shares[s]:.6f} sh really held")
     if not intraday:                                   # pair tickers are only priced on full runs
-        taken = core | claimed | set(rows)
+        taken = core | claimed | set(rows) | leaving
         for nm, p in pairs.items():
             if nm in pos: continue
             for d, s in ((1, p["a"]), (-1, p["b"])):

@@ -3,6 +3,20 @@
 Notable changes to the autonomous trading bot. Newest first.
 (Account: Agentic cash `••••596618249`, ~$120, +$10/week deposits.)
 
+## 2026-12-23 - Duplicate buys, live prices, true P&L
+### Fixed
+- **Duplicate orders while the market is closed.** Queued orders are not shares yet, so the ledger row looked stale, was
+  reset, and the buy repeated (6x TSLA/QCOM 2026-09-29, 4x COIN 2026-10-06). Rows touched in the last `PENDING_DAYS` (5)
+  are now trusted; queued sells (`tank.recent_sells`) are not re-adopted. Dropped swing orders are no longer booked.
+- **Live prices never reached tank.** The routine writes `data/spot.json`; the code read `spot_quotes.json`. Reads either.
+  Hourly test (11 start dates, 1 year, cash-tight): avg +30.8% vs +30.2% on stale closes, i.e. about even.
+- **`review_trades.py`** now reports true P&L by strategy (average cost) vs the same cash flows in SPY. Use
+  `sleeves.<name>.edge_pct` in `trade_review.json`; the old per-fill sum counted sold shares as still held.
+### Tested, NOT changed
+- Pairs `exit_z`/`stop_z`/`max_days` are ignored by long_only pairs. Closing when z crosses 0, 2014-2026: 21.1%/yr on
+  invested money vs 16.8% live, with $61 vs $82 tied up; total P&L $159 vs $171.
+- Tank per-stock cap of 2-4 buys, and stops of -15/-20/-35%: no variant clearly beat 5 buys / -25%.
+
 ## 2026-12-23 - TANK: the 40-day time limit no longer sells at a loss
 ### Changed
 - New `timeout_min_gain` (0.0): after `timeout_days`, sell only if the gain vs average cost is >= 0. Losers wait

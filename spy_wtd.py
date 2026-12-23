@@ -302,6 +302,7 @@ def apply_swing_ladder(order, state, price):
         sh = round(order["dollars"] / price, SHARE_DECIMALS) if price else 0.0
         state["base_shares"] = round(state["base_shares"] + sh, SHARE_DECIMALS)
         state["base_established"] = True
+        state["base_date"] = today
     elif order["action"] == "ADD":
         sh = round(order["dollars"] / price, SHARE_DECIMALS) if price else 0.0
         state["trade_shares"] = round(state["trade_shares"] + sh, SHARE_DECIMALS)

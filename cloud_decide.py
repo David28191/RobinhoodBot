@@ -53,7 +53,18 @@ JOURNAL_FILE = os.path.join(DATA, "bot_journal.jsonl")   # append-only run histo
 SWING_CFG_FILE = os.path.join(HERE, "swing.json")
 # Optional: written by the routine before cloud_decide runs (get_equity_quotes midpoints).
 # If missing, the intraday-recovery guard is silently skipped.
-SPOT_FILE = os.path.join(DATA, "spot_quotes.json")
+SPOT_FILES = [os.path.join(DATA, n) for n in ("spot.json", "spot_quotes.json")]   # routines write spot.json
+
+# Orders placed while the market is shut sit QUEUED and do not show up as shares until the next open
+# (a holiday weekend is 4 days). For this long, trust the ledger over the share count; otherwise the
+# row looks stale, gets reset, and the same buy is placed again (6x TSLA/QCOM on 2026-09-29).
+PENDING_DAYS = 5
+
+
+def is_pending(iso_date, today=None):
+    if not iso_date:
+        return False
+    return 0 <= ((today or dt.date.today()) - dt.date.fromisoformat(iso_date)).days < PENDING_DAYS
 
 
 def append_journal(result):
@@ -177,7 +188,7 @@ def decide_swing(cfg_swing, close, state, al):
     # Mutates `state` so the reconciliation is persisted via updated_state.json.
     real_q = float(state.get("shares", {}).get(sym) or 0.0)
     sw = state.get("swing", {}) or {}
-    if sw.get("base_established") and real_q <= 0:
+    if sw.get("base_established") and real_q <= 0 and not is_pending(sw.get("base_date")):
         # ledger thinks we hold a base but the account is empty -> stale; drop it
         # so the base gets re-established this run instead of wedging.
         notes.append(f"swing {sym}: ledger holds a base but account has no {sym} "
@@ -210,7 +221,10 @@ def decide_swing(cfg_swing, close, state, al):
         _actual_steps = int(round(_actual_trade_sh / _step_sh)) if _step_sh > 0 else 0
         _actual_steps = max(0, min(_n_steps, _actual_steps))
         _old_steps = int(sw.get("steps", 0))
-        if _actual_steps != _old_steps or abs(_actual_trade_sh - float(sw.get("trade_shares", 0.0) or 0.0)) > 1e-4:
+        _queued = is_pending(sw.get("last_action_date")) and _actual_trade_sh < float(sw.get("trade_shares", 0.0) or 0.0)
+        if _queued:
+            pass                                      # an ADD may still be queued -- keep its steps
+        elif _actual_steps != _old_steps or abs(_actual_trade_sh - float(sw.get("trade_shares", 0.0) or 0.0)) > 1e-4:
             notes.append(f"swing {sym}: reconciled steps {_old_steps}->{_actual_steps} from real "
                          f"{real_q:.6f} sh (ledger drift corrected)")
             sw["trade_shares"] = round(_actual_trade_sh, spy_wtd.SHARE_DECIMALS)
@@ -318,7 +332,7 @@ def cash_guard(orders, cash):
     return kept, dropped, remaining
 
 
-def reconcile_tank(positions, shares, min_dollars=1.0):
+def reconcile_tank(positions, shares, min_dollars=1.0, today=None):
     """Shrink tank ledger rows to the shares the account REALLY holds (Robinhood =
     source of truth) and drop rows with no meaningful holding left. The old check
     only caught ~zero shares, so leftover dust kept a phantom position (and its
@@ -326,6 +340,8 @@ def reconcile_tank(positions, shares, min_dollars=1.0):
     notes = []
     for sym in list(positions):
         p = positions[sym]
+        if is_pending(p.get("last_action_date"), today):
+            continue                                  # a just-placed buy may still be queued
         real = float(shares.get(sym) or 0.0)
         led = float(p.get("shares") or 0.0)
         px = float(p.get("entry_px") or 0.0)
@@ -383,9 +399,10 @@ def main():
         cfg_swing = json.load(f)
 
     spot_quotes = {}
-    if os.path.exists(SPOT_FILE):
-        with open(SPOT_FILE) as f:
-            spot_quotes = json.load(f)
+    spot_file = next((p for p in SPOT_FILES if os.path.exists(p)), None)
+    if spot_file:
+        with open(spot_file) as f:
+            spot_quotes = {s: float(v) for s, v in json.load(f).items() if v}
 
     # Bankroll = REAL account value when provided (so weekly deposits + gains grow
     # every sleeve AND the per-run cap automatically); else the static config.
@@ -409,7 +426,7 @@ def main():
             if not _cf:
                 continue
             _held = _cf["a"] if _p.get("direction") == +1 else _cf["b"]
-            if float(_shares.get(_held) or 0.0) <= 1e-6:
+            if float(_shares.get(_held) or 0.0) <= 1e-6 and not is_pending(_p.get("last_action_date"), today):
                 state["pairs_positions"].pop(_nm, None)
                 recon_notes.append(f"{_nm}: ledger held {_held} but account has none -> reset to flat")
 
@@ -422,7 +439,7 @@ def main():
     # actually holds so a stale ledger can't phantom-trim or wedge. A buy dropped by cash_guard also
     # self-heals here next run (no real shares -> position reset).
     _tank_pos = state.setdefault("tank", {"positions": {}, "last_buy_date": None}).setdefault("positions", {})
-    tank_recon = reconcile_tank(_tank_pos, _shares)
+    tank_recon = reconcile_tank(_tank_pos, _shares, today=today)
     tank_before = json.loads(json.dumps(state["tank"]))
     tank_orders, tank_notes, tank_led = tank.decide(cfg_tank, close, state, al["tank_budget"], today, spot=spot_quotes)
     tank_notes = tank_recon + tank_notes
@@ -483,8 +500,14 @@ def main():
         elif act == "CLOSE":
             pos.pop(o["pair"], None)
     sw = new_state.setdefault("swing", {})
+    swing_dropped = any(o.get("source") == "swing" for o in dropped)
     for o in swing_orders:
-        spy_wtd.apply_swing_ladder(o, sw, swing_price)
+        if not swing_dropped:                         # never book an order that wasn't placed
+            spy_wtd.apply_swing_ladder(o, sw, swing_price)
+    # Remember sells too: until they fill the shares are still held and must not be re-adopted.
+    sold = new_state["tank"].setdefault("recent_sells", {})
+    sold.update({o["symbol"]: today.isoformat() for o in broker if o["side"] == "sell" and o.get("quantity")})
+    new_state["tank"]["recent_sells"] = {s: d for s, d in sold.items() if is_pending(d, today)}
     with open(os.path.join(DATA, "updated_state.json"), "w") as f:
         json.dump(new_state, f, indent=2)
 
