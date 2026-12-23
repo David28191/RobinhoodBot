@@ -41,6 +41,7 @@ import pairbot
 import allocation
 import live                      # reuse live.decide (pairs) -- pure function
 import spy_wtd                   # swing engine (base + z-ladder)
+import position_guard            # restores/adopts held shares the ledger lost
 import tank                      # TANK accumulator — replaced the retired SPY weekly-DCA sleeve (2026-08-15)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,6 +76,9 @@ def append_journal(result):
                    for o in result.get("intended_orders", [])],
         "dropped": len(result.get("dropped_orders", [])),
     }
+    rec = result.get("records")          # ledger backup; only written when it changed (keeps the file small)
+    if rec and rec != position_guard.last_snapshot(JOURNAL_FILE):
+        entry["records"] = rec
     with open(JOURNAL_FILE, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
     return entry
@@ -361,6 +365,9 @@ def main():
     account = state.get("account_number") or os.environ.get("ROBINHOOD_ACCOUNT")
     if not account:
         raise SystemExit("No account_number in live_state.json and ROBINHOOD_ACCOUNT not set.")
+    if os.path.exists(OUT_FILE):
+        os.remove(OUT_FILE)               # an aborted run must never leave stale orders behind
+    position_guard.check_shares(state)
     close = prices_df(prices_json)
     today = dt.date.today()
 
@@ -390,6 +397,10 @@ def main():
     # if we think we hold a leg but the account has ~none of that ticker, drop
     # the stale position so this run re-enters cleanly instead of wedging.
     _shares = state.get("shares", {})
+    guard_notes = position_guard.restore(
+        state, {c: float(close[c].dropna().iloc[-1]) for c in close.columns if close[c].notna().any()},
+        cfg_tank, cfg_pairs, cfg_swing["symbol"], today,
+        position_guard.last_snapshot(JOURNAL_FILE), intraday)
     if not intraday:
         _cfgmap = {p["name"]: p for p in cfg_pairs["pairs"]}
         recon_notes = []
@@ -484,7 +495,8 @@ def main():
         "max_run_spend": max_run_spend,
         "cash_before": state.get("cash"),
         "cash_after_est": round(cash_left, 2),
-        "notes": tank_notes + pair_notes + swing_notes,
+        "notes": guard_notes + tank_notes + pair_notes + swing_notes,
+        "records": position_guard.snapshot(new_state),
         "intended_orders": broker,
         "dropped_orders": dropped,
     }

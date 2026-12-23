@@ -3,6 +3,19 @@
 Notable changes to the autonomous trading bot. Newest first.
 (Account: Agentic cash `••••596618249`, ~$120, +$10/week deposits.)
 
+## 2026-12-23 - POSITION GUARD: held shares can no longer fall off the books
+### Added
+- `position_guard.py`, called by `cloud_decide.py` before any decision. Held shares missing from the ledger are
+  restored from the last snapshot in `bot_journal.jsonl` (new `records` field, written only when changed), else
+  ADOPTED into tank/pairs with entry_date = today so they are not instantly sold. Adopted tank names use slots.
+- An empty positions fetch while money is invested now ABORTS the run instead of clearing every record.
+- `test_position_guard.py` - end-to-end checks.
+### Why
+- On 2026-10-28 the ledger was replaced by a blank one, orphaning CRWD/QCOM/AMZN and the GS/IBIT/SO pairs.
+### Tested, not changed
+- `timeout_days`: 40 vs 20-180 vs off (80 staggered 12-month windows): turning it off did not help
+  (cash-tight median +40.8% vs +40.2%, worst -34.8% vs -8.9%).
+
 ## 2026-12-23 - TANK: stop booking buys that never placed; max_names 6 -> 10
 ### Fixed
 - **Phantom positions.** `cash_guard` dropped unaffordable tank buys, but the ledger still booked them.
