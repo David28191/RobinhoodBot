@@ -20,6 +20,7 @@ def run(ledger, shares, d=None, intraday=False, cash=0.5, dip=None, spot=None):
     os.makedirs(d + "/data", exist_ok=True)
     days = [x.date().isoformat() for x in pd.bdate_range(end=dt.date.today(), periods=300)]
     px = {s: [{"date": a, "close": 100 + (i % 2) * .5 + (i % 7) * .1} for i, a in enumerate(days)] for s in set(WATCH + PAIRS)}
+    for i, b in enumerate(px["V"]): b["close"] += i % 3          # give V/MA a spread that moves
     for s, v in (dip or {}).items(): px[s][-1]["close"] = v
     if spot: json.dump(spot, open(d + "/data/spot.json", "w"))
     json.dump(px, open(d + "/data/mcp_prices.json", "w"))
@@ -63,3 +64,22 @@ _, _, o, b2 = run(b, {**q, "CRWD": .07}, dip={"CRWD": 130}); assert not o["inten
 print("ok  queued sell is neither repeated nor re-adopted")
 _, _, o, _ = run(flat, q, cash=60, intraday=True); assert not buys(o)
 _, _, o, _ = run(flat, q, cash=60, intraday=True, spot={"MU": 85}); assert buys(o) == ["MU"]; print("ok  same-day dip in spot.json triggers a buy")
+
+# --- pairs exit when the gap closes
+import cloud_decide as cd, live, pairbot
+P = {p["name"]: p for p in pairbot.load_config()["pairs"]}
+hold = lambda d: {"direction": d, "entry_date": "2026-11-18", "entry_z": 2, "steps": 0, "last_action_date": "2026-11-18"}
+day = dt.date.today()
+assert live.decide(P["NVDA/TSM"], .1, hold(1), day)["action"] == "CLOSE" and live.decide(P["V/MA"], -.1, hold(-1), day)["action"] == "CLOSE"
+assert live.decide(P["NVDA/TSM"], -.1, hold(1), day) is None and live.decide({**P["V/MA"], "revert_exit_z": None}, -.1, hold(-1), day) is None
+print("ok  pair sells when the gap closes, holds before that, null restores the old rule")
+st = {"shares": {"NVDA": .21, "GS": .03}, "tank": {"positions": {"NVDA": row(.05)}}, "pairs_positions": {"NVDA/TSM": hold(1), "C/GS": hold(-1), "GS/MS": hold(1)}}
+o = cd.to_broker_orders([live.decide(P["NVDA/TSM"], .1, hold(1), day), live.decide(P["C/GS"], -.1, hold(-1), day)], [], [], "QQQ", st, "T")
+assert [x["quantity"] for x in o] == ["0.160000", "0.015000"], o; print("ok  pair exit leaves tank's NVDA and the other pair's GS alone")
+assert not cd.to_broker_orders([live.decide(P["NVDA/TSM"], .1, hold(1), day)], [], [], "QQQ", {**st, "shares": {"NVDA": .05}}, "T"); print("ok  no empty sell orders")
+# end to end through the brain: V/MA gap closes (z<0 while holding MA)
+led = {**flat, "pairs_positions": {"V/MA": hold(-1)}}
+_, p, o, c = run(led, {**q, "MA": .1}, dip={"V": 101.3}); assert ("MA", "sell") in [(x["symbol"], x["side"]) for x in o["intended_orders"]], o["notes"]
+assert "V/MA" not in c["pairs_positions"]
+_, _, o, c2 = run(c, {**q, "MA": .1}, dip={"V": 101.3}); assert not [x for x in o["intended_orders"] if x["symbol"] == "MA"] and "V/MA" not in c2["pairs_positions"]
+print("ok  full run sells it once; queued sell is not repeated or re-adopted")

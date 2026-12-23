@@ -6,6 +6,8 @@
     "lookback": 120,
     "entry_z": 2.0,
     "exit_z": 0.5,
+    "revert_exit_z": 0.0,
+    "_exits": "long_only pairs sell when the held leg is no longer cheap (z back to revert_exit_z; null = hold until the pair flips). exit_z, stop_z and max_days are ONLY used by mode long_short -- changing them does nothing here.",
     "stop_z": 3.5,
     "max_days": 90,
     "capital_per_leg": 15,

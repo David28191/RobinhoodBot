@@ -167,6 +167,10 @@ def decide_pairs(cfg, close, state, today, al):
         elif act == "TRIM":
             freed = (int(prev.get("steps", 0)) - int(order["steps"])) * float(pair.get("step_dollars", 0))
             deployed -= max(0.0, freed)
+        elif act == "CLOSE":
+            deployed -= _pair_deployed(pair, prev or {})
+            if open_slots is not None:
+                open_slots += 1
         elif act == "SWAP":
             deployed += float(pair["capital_per_leg"]) - _pair_deployed(pair, prev or {})
     return orders, notes
@@ -245,6 +249,20 @@ def decide_swing(cfg_swing, close, state, al):
 # ---------------------------------------------------------------------------
 # Turn internal decisions into broker-ready intended orders (dollar/share sized)
 # ---------------------------------------------------------------------------
+def pair_shares(symbol, pair_name, state):
+    """Shares of `symbol` that belong to THIS pair: what the account holds, minus tank's own tranche,
+    split by dollars with any other pair holding the same ticker (e.g. GS in C/GS and GS/MS).
+    Without this a pair exit would also sell tank's NVDA."""
+    q = float((state.get("shares") or {}).get(symbol) or 0.0)
+    q -= float(((state.get("tank") or {}).get("positions") or {}).get(symbol, {}).get("shares") or 0.0)
+    cfg = {p["name"]: p for p in pairbot.load_config()["pairs"]}
+    held = {nm: _pair_deployed(cfg[nm], pos) for nm, pos in (state.get("pairs_positions") or {}).items()
+            if nm in cfg and symbol == (cfg[nm]["a"] if pos.get("direction") == 1 else cfg[nm]["b"])}
+    if pair_name in held and len(held) > 1:
+        q *= held[pair_name] / sum(held.values())
+    return max(0.0, q)
+
+
 def to_broker_orders(pair_orders, tank_orders, swing_orders, swing_symbol, state, account):
     shares = state.get("shares", {})
     out = []
@@ -261,7 +279,7 @@ def to_broker_orders(pair_orders, tank_orders, swing_orders, swing_symbol, state
             if leg["side"] == "BUY":
                 out.append({**base, "side": "buy", "dollar_amount": f"{leg['dollars']:.2f}"})
             elif leg["side"] == "SELL":
-                q = shares.get(leg["ticker"])
+                q = pair_shares(leg["ticker"], o["pair"], state)
                 if leg.get("trim_fraction") is not None:
                     # TRIM: sell a FRACTION of the real held shares (never the base)
                     sell = {**base, "side": "sell"}
@@ -272,9 +290,11 @@ def to_broker_orders(pair_orders, tank_orders, swing_orders, swing_symbol, state
                     out.append(sell)
                 else:
                     # SWAP/close: sell the FULL real position of this ticker
-                    sell = {**base, "side": "sell", "sell_full_position": True}
+                    sell = {**base, "side": "sell"}
                     if q:
                         sell["quantity"] = f"{float(q):.6f}"
+                    else:
+                        sell["note"] = "sell skipped: no real shares belong to this pair"
                     out.append(sell)
             else:
                 out.append({**base, "side": leg["side"].lower(), "note": "SHORT/COVER unsupported in cash acct"})
@@ -305,7 +325,8 @@ def to_broker_orders(pair_orders, tank_orders, swing_orders, swing_symbol, state
             # NOT sell_full_position: the base is a protected floor and must never
             # be sold. Only the trimmed step quantity goes out.
             out.append({**base, "side": "sell", "quantity": f"{o['shares']:.6f}"})
-    return out
+    # a sell with nothing behind it is not an order -- never hand it to the executor
+    return [o for o in out if o.get("quantity") or o.get("dollar_amount")]
 
 
 def cash_guard(orders, cash):

@@ -3,6 +3,16 @@
 Notable changes to the autonomous trading bot. Newest first.
 (Account: Agentic cash `••••596618249`, ~$120, +$10/week deposits.)
 
+## 2026-12-23 - PAIRS: sell when the gap closes
+### Changed
+- New `revert_exit_z` (0.0) in `pairs.json`: a long_only pair sells its whole book once the held leg is no longer cheap,
+  instead of holding until the pair flips to the opposite extreme. Set to null for the old rule. `pairbot` backtest matches.
+- Why (2014-2026, live code, 5 bps): 20.6%/yr on invested money vs 16.8%, $61 tied up vs $82. Total P&L $155 vs $171,
+  and worse in 2020-2022 ($11 vs $26).
+### Fixed
+- Pair sells are sized to THIS pair's shares (`pair_shares`), so an exit cannot sell tank's NVDA or another pair's GS.
+- Sells with no shares behind them are no longer emitted as orders.
+
 ## 2026-12-23 - Duplicate buys, live prices, true P&L
 ### Fixed
 - **Duplicate orders while the market is closed.** Queued orders are not shares yet, so the ledger row looked stale, was

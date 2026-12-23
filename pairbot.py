@@ -201,6 +201,13 @@ def _backtest_pair_ladder(close, pair):
                 leg = nl; base_sh = base_dollars * (1 - cost) / fn if not np.isnan(fn) else 0.0
                 base_bz = base_dollars; trade_sh = trade_bz = 0.0; steps = 0
                 e_date = sp.index[i + 1]; e_z = z; last_i = i + 1
+            elif (has_next and pair.get("revert_exit_z") is not None and not np.isnan(depth)
+                  and not np.isnan(fh) and depth <= float(pair["revert_exit_z"])):
+                # gap closed -> sell the whole book, go flat (mirrors live.decide)
+                pnl = (base_sh + trade_sh) * fh * (1 - cost) - (base_bz + trade_bz)
+                realized += pnl
+                _row("gap closed", sp.index[i + 1].date().isoformat(), z, pnl, base_bz + trade_bz)
+                leg = 0; base_sh = trade_sh = base_bz = trade_bz = 0.0; steps = 0; e_date = e_z = None
             elif has_next and (i - last_i) >= cooldown and not np.isnan(depth) and not np.isnan(fh):
                 tgt = ladder_target_steps(depth, entry_z, step_offsets, n_steps)
                 if tgt is not None and tgt > steps:                 # ADD

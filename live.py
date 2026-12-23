@@ -128,6 +128,14 @@ def decide(pair, z, position, today):
                     "legs": [{"ticker": new_tkr, "side": "BUY", "dollars": capital},
                              {"ticker": held_tkr, "side": "SELL", "sell_full": True}]}
 
+        # REVERT EXIT: the gap we bought has closed (depth <= revert_exit_z) -> sell the whole book
+        # and wait for the next signal. null = old behaviour (hold until the opposite extreme).
+        revert = pair.get("revert_exit_z")
+        if revert is not None and depth <= float(revert):
+            return {"pair": name, "action": "CLOSE", "direction": held,
+                    "z": round(z, 2), "steps": 0, "reason": f"gap closed z={z:+.2f} -> sell",
+                    "legs": [{"ticker": held_tkr, "side": "SELL", "sell_full": True}]}
+
         # cooldown-gate the ladder so one multi-day move isn't chased every day
         last = position.get("last_action_date")
         days_since = (today - dt.date.fromisoformat(last)).days if last else 10 ** 9
