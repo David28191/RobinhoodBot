@@ -17,7 +17,7 @@
   "trim_rsi": 98,
   "timeout_days": 40,
   "timeout_min_gain": 0.0,
-  "stop_pct": -0.25,
+  "stop_pct": -0.15,
   "reentry_cooldown_days": 7,
 
   "backstop_days": 15,
